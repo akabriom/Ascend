@@ -49,6 +49,27 @@ function normalize(raw: unknown): GymState | null {
   });
 }
 
+function formatSyncError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const value = error as Record<string, unknown>;
+    const details = [
+      typeof value.message === "string" ? value.message : null,
+      typeof value.code === "string" ? `Code: ${value.code}` : null,
+      typeof value.details === "string" ? value.details : null,
+      typeof value.hint === "string" ? `Hint: ${value.hint}` : null,
+    ].filter(Boolean);
+    if (details.length) return details.join(" — ");
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return "Unknown sync error";
+    }
+  }
+  return String(error);
+}
+
 /** Cloud copy wins, but keep sets/exercises logged locally while the fetch was in flight. */
 function mergeStates(remote: GymState, local: GymState): GymState {
   const remoteExerciseIds = new Set(remote.exercises.map((e) => e.id));
@@ -187,7 +208,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
           setSyncError(null);
           setSync("synced");
         } catch (error) {
-          setSyncError(error instanceof Error ? error.message : String(error));
+          setSyncError(formatSyncError(error));
           setSync("error");
         }
       },
