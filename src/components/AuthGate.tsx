@@ -195,7 +195,7 @@ function AuthScreen() {
     });
     if (err) {
       setBusy(false);
-      setError("No account found for that code.");
+      setError(err.message);
       return;
     }
     rememberCode(code);

@@ -21,7 +21,7 @@ export const formatCode = (code: string) =>
   code.replace(/(.{4})/g, "$1 ").trim();
 
 export const codeEmail = (code: string) => `${code.toLowerCase()}@gymmemory.app`;
-export const codePassword = (code: string) => `gm_${code}_v1`;
+export const codePassword = (code: string) => `gm_${code.toLowerCase()}_v1`;
 
 export function rememberCode(code: string) {
   if (typeof window !== "undefined") window.localStorage.setItem(CODE_KEY, code);
