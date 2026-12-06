@@ -23,6 +23,8 @@ type Ctx = {
   /** True once the first cloud check for this account has finished. */
   bootstrapped: boolean;
   sync: SyncStatus;
+  syncError: string | null;
+  syncNow: () => Promise<void>;
   addSet: (input: { exerciseId: string; muscleId: string; weight: number; reps: number; ts?: number; drop?: boolean }) => void;
   removeSet: (id: string) => void;
   setSetDate: (id: string, ts: number) => void;
@@ -67,6 +69,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GymState>(() => loadState(userId));
   const [ready] = useState(true);
   const [sync, setSync] = useState<SyncStatus>("syncing");
+  const [syncError, setSyncError] = useState<string | null>(null);
   const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -81,6 +84,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
     pulledRef.current = false;
     dirtyRef.current = false;
     setSync("syncing");
+    setSyncError(null);
 
     (async () => {
       const { data, error } = await supabase
@@ -99,20 +103,23 @@ export function GymProvider({ children }: { children: ReactNode }) {
         dirtyRef.current = false;
         setState(merged);
         saveState(merged, userId);
+        setSyncError(null);
         setSync(error ? "error" : "synced");
       } else if (!error) {
         // Brand-new account: seed the cloud with the (empty) on-device copy so
         // a previous account's history on this device never bleeds in.
-        await supabase.from("gym_state").upsert({
+        const { error: seedError } = await supabase.from("gym_state").upsert({
           user_id: userId,
           data: stateRef.current as never,
           updated_at: new Date().toISOString(),
         });
         dirtyRef.current = false;
-        setSync("synced");
+        setSyncError(seedError?.message ?? null);
+        setSync(seedError ? "error" : "synced");
       } else {
         // Offline or failed check: keep serving the local snapshot.
         dirtyRef.current = false;
+        setSyncError(error.message);
         setSync("error");
       }
     })();
@@ -136,6 +143,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       const { error } = await supabase
         .from("gym_state")
         .upsert({ user_id: userId, data: state as never, updated_at: new Date().toISOString() });
+      setSyncError(error?.message ?? null);
       setSync(error ? "error" : "synced");
     }, 700);
     return () => {
@@ -149,6 +157,40 @@ export function GymProvider({ children }: { children: ReactNode }) {
       ready,
       bootstrapped,
       sync,
+      syncError,
+      syncNow: async () => {
+        setSync("syncing");
+        setSyncError(null);
+        if (pushTimer.current) clearTimeout(pushTimer.current);
+        try {
+          const { data, error: readError } = await supabase
+            .from("gym_state")
+            .select("data")
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (readError) throw readError;
+
+          const remote = normalize(data?.data);
+          const merged = remote ? mergeStates(remote, stateRef.current) : stateRef.current;
+          const { error: writeError } = await supabase.from("gym_state").upsert({
+            user_id: userId,
+            data: merged as never,
+            updated_at: new Date().toISOString(),
+          });
+          if (writeError) throw writeError;
+
+          dirtyRef.current = false;
+          pulledRef.current = true;
+          stateRef.current = merged;
+          saveState(merged, userId);
+          setState(merged);
+          setSyncError(null);
+          setSync("synced");
+        } catch (error) {
+          setSyncError(error instanceof Error ? error.message : String(error));
+          setSync("error");
+        }
+      },
       addSet: ({ exerciseId, muscleId, weight, reps, ts, drop }) => {
         const entry: SetEntry = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -194,7 +236,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       setSchedule: (schedule) => setState((s) => ({ ...s, schedule })),
       confirmSplit: () => setState((s) => ({ ...s, splitChosen: true })),
     }),
-    [state, ready, sync],
+    [state, ready, bootstrapped, sync, syncError, userId],
   );
 
   return <GymContext.Provider value={value}>{children}</GymContext.Provider>;
