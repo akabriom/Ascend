@@ -206,10 +206,19 @@ function AuthScreen() {
     }
     setBusy(true);
     setError(null);
-    const { error: err } = await supabase.auth.signInWithPassword({
+    let { error: err } = await supabase.auth.signInWithPassword({
       email: codeEmail(code),
       password: codePassword(code),
     });
+    // Accounts created before codePassword normalized case used the uppercase
+    // code in their password. Try that legacy form when the current form fails.
+    if (err?.message === "Invalid login credentials") {
+      const legacy = await supabase.auth.signInWithPassword({
+        email: codeEmail(code),
+        password: `gm_${code}_v1`,
+      });
+      err = legacy.error;
+    }
     if (err) {
       setBusy(false);
       setError(err.message);
