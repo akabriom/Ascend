@@ -40,7 +40,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   useEffect(() => {
+    let mounted = true;
     const refresh = (id: string | null) => {
+      if (!mounted) return;
       setUserId(id);
       setCode(storedCode());
       setNeedsReveal(isCodeUnsaved());
@@ -49,8 +51,23 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) =>
       refresh(session?.user?.id ?? null),
     );
-    supabase.auth.getSession().then(({ data }) => refresh(data.session?.user?.id ?? null));
-    return () => sub.subscription.unsubscribe();
+
+    // Safety timeout so it never buffers infinitely if network/supabase hangs
+    const timer = setTimeout(() => {
+      if (mounted) {
+        refresh(null);
+      }
+    }, 2500);
+
+    supabase.auth.getSession()
+      .then(({ data }) => refresh(data.session?.user?.id ?? null))
+      .catch(() => refresh(null));
+
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   if (!checked) {
