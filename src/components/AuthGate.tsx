@@ -156,7 +156,7 @@ function AuthScreen() {
     const code = generateCode();
     rememberCode(code);
     markCodeUnsaved();
-    const { error: err } = await supabase.auth.signUp({
+    const { data, error: err } = await supabase.auth.signUp({
       email: codeEmail(code),
       password: codePassword(code),
     });
@@ -164,7 +164,20 @@ function AuthScreen() {
       markCodeSaved();
       setBusy(false);
       setError(err.message);
+      return;
     }
+    if (!data.session) {
+      const { error: signInErr } = await supabase.auth.signInWithPassword({
+        email: codeEmail(code),
+        password: codePassword(code),
+      });
+      if (signInErr) {
+        setBusy(false);
+        setError(signInErr.message);
+        return;
+      }
+    }
+    setBusy(false);
   };
 
   const signIn = async () => {
