@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { useMemo } from "react";
 import { Screen } from "@/components/Screen";
-import { MUSCLES, daysAgoLabel, haptic, lastTrained } from "@/lib/gym";
+import { MUSCLES, daysAgoLabel, haptic } from "@/lib/gym";
 import { useGym } from "@/lib/gym-store";
 
 export const Route = createFileRoute("/muscles/")({
@@ -18,11 +19,19 @@ export const Route = createFileRoute("/muscles/")({
 
 function Muscles() {
   const { state, ready } = useGym();
+  const lastByMuscle = useMemo(() => {
+    const last = new Map<string, number>();
+    for (const set of state.sets) {
+      if (set.ts > (last.get(set.muscleId) ?? 0)) last.set(set.muscleId, set.ts);
+    }
+    return last;
+  }, [state.sets]);
+
   return (
     <Screen title="Muscle groups" subtitle="Pick a group to log or review">
       <div className="grid gap-3">
         {MUSCLES.map((m, i) => {
-          const last = ready ? lastTrained(state.sets, m.id) : null;
+          const last = ready ? (lastByMuscle.get(m.id) ?? null) : null;
           return (
             <Link
               key={m.id}

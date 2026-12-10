@@ -243,6 +243,7 @@ export type PR = {
 
 export function personalRecords(state: GymState): PR[] {
   const byEx = new Map<string, SetEntry[]>();
+  const exerciseById = new Map(state.exercises.map((exercise) => [exercise.id, exercise] as const));
   for (const s of state.sets) {
     const arr = byEx.get(s.exerciseId) ?? [];
     arr.push(s);
@@ -250,7 +251,7 @@ export function personalRecords(state: GymState): PR[] {
   }
   const prs: PR[] = [];
   for (const [exerciseId, arr] of byEx) {
-    const meta = state.exercises.find((e) => e.id === exerciseId);
+    const meta = exerciseById.get(exerciseId);
     if (!meta) continue;
     // Ties are NOT a new record: the earliest set that reached the number keeps it.
     const bestWeight = arr.reduce((a, b) =>
@@ -299,30 +300,54 @@ export const MODE_LABEL: Record<ExerciseMode, string> = {
 };
 
 export function timeline(state: GymState) {
-  const days = new Map<string, SetEntry[]>();
+  const exerciseById = new Map(state.exercises.map((exercise) => [exercise.id, exercise] as const));
+  const days = new Map<
+    string,
+    {
+      key: string;
+      ts: number;
+      muscles: Set<string>;
+      exercises: Map<string, { muscleId: string; sets: SetEntry[] }>;
+    }
+  >();
+
   for (const s of state.sets) {
     const k = dayKey(s.ts);
-    days.set(k, [...(days.get(k) ?? []), s]);
+    let day = days.get(k);
+    if (!day) {
+      day = { key: k, ts: s.ts, muscles: new Set(), exercises: new Map() };
+      days.set(k, day);
+    }
+    day.ts = Math.max(day.ts, s.ts);
+    day.muscles.add(s.muscleId);
+
+    let exercise = day.exercises.get(s.exerciseId);
+    if (!exercise) {
+      exercise = { muscleId: s.muscleId, sets: [] };
+      day.exercises.set(s.exerciseId, exercise);
+    }
+    exercise.sets.push(s);
   }
-  return [...days.entries()]
-    .map(([key, sets]) => ({
-      key,
-      ts: Math.max(...sets.map((s) => s.ts)),
-      muscles: [...new Set(sets.map((s) => s.muscleId))],
-      exercises: [...new Set(sets.map((s) => s.exerciseId))].map((id) => {
-        const meta = state.exercises.find((e) => e.id === id);
+
+  return [...days.values()]
+    .map((day) => ({
+      key: day.key,
+      ts: day.ts,
+      muscles: [...day.muscles],
+      exercises: [...day.exercises].map(([id, exercise]) => {
+        const meta = exerciseById.get(id);
+        exercise.sets.sort((a, b) => a.ts - b.ts);
         return {
           id,
           name: meta?.name ?? id,
-          muscleId: meta?.muscleId ?? sets.find((s) => s.exerciseId === id)?.muscleId ?? "",
+          muscleId: meta?.muscleId ?? exercise.muscleId,
           bodyweight: !!meta?.bodyweight,
           timed: !!meta?.timed,
-          sets: sets.filter((s) => s.exerciseId === id).sort((a, b) => a.ts - b.ts),
+          sets: exercise.sets,
         };
       }),
     }))
     .sort((a, b) => b.ts - a.ts);
-
 }
 
 export type TimelineDay = ReturnType<typeof timeline>[number];
@@ -334,7 +359,7 @@ export function sessionSummary(day: TimelineDay) {
     0,
   );
   const top = day.exercises
-    .map((e) => ({ name: e.name, best: Math.max(...e.sets.map((s) => s.weight)) }))
+    .map((e) => ({ name: e.name, best: e.sets.reduce((best, s) => Math.max(best, s.weight), 0) }))
     .sort((a, b) => b.best - a.best)[0];
   return { sets, volume, exercises: day.exercises.length, top };
 }

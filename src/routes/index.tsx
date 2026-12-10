@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { useMemo } from "react";
 import { useGym } from "@/lib/gym-store";
 import {
   DAYS,
@@ -7,7 +8,6 @@ import {
   formatDay,
   groupedMuscleNames,
   haptic,
-  lastTrained,
   muscleName,
   sessionSummary,
   timeline,
@@ -38,11 +38,17 @@ function Today() {
   const { state, ready } = useGym();
   const dow = new Date().getDay();
   const todayMuscles = state.schedule[dow] ?? [];
-  const recent = timeline(state).slice(0, 4);
-
+  const recent = useMemo(() => timeline(state).slice(0, 4), [state]);
+  const lastByMuscle = useMemo(() => {
+    const last = new Map<string, number>();
+    for (const set of state.sets) {
+      if (set.ts > (last.get(set.muscleId) ?? 0)) last.set(set.muscleId, set.ts);
+    }
+    return last;
+  }, [state.sets]);
 
   return (
-    <main className="mx-auto min-h-[100dvh] w-full max-w-md px-4 pb-32 pt-[max(1.5rem,env(safe-area-inset-top))]">
+    <main className="page-enter mx-auto min-h-[100dvh] w-full max-w-md px-4 pb-32 pt-[max(1.5rem,env(safe-area-inset-top))]">
       <p className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
         {new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })}
       </p>
@@ -55,8 +61,6 @@ function Today() {
           {todayMuscles.length ? groupedMuscleNames(todayMuscles).join(" · ") : "Rest day"}
         </p>
       </section>
-
-
       {todayMuscles.length > 0 && (
         <section className="mt-7">
           <h2 className="mb-3 px-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
@@ -64,7 +68,7 @@ function Today() {
           </h2>
           <div className="grid grid-cols-2 gap-3">
             {todayMuscles.map((id) => {
-              const last = ready ? lastTrained(state.sets, id) : null;
+              const last = ready ? (lastByMuscle.get(id) ?? null) : null;
               return (
                 <Link
                   key={id}
