@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAccount } from "@/components/AuthGate";
 import {
@@ -24,7 +33,6 @@ type Ctx = {
   bootstrapped: boolean;
   sync: SyncStatus;
   syncError: string | null;
-  syncNow: () => Promise<void>;
   addSet: (input: { exerciseId: string; muscleId: string; weight: number; reps: number; ts?: number; drop?: boolean }) => void;
   removeSet: (id: string) => void;
   setSetDate: (id: string, ts: number) => void;
@@ -247,40 +255,6 @@ export function GymProvider({ children }: { children: ReactNode }) {
     };
   }, [bootstrapped, userId]);
 
-  const syncNow = useCallback(async () => {
-    setSync("syncing");
-    setSyncError(null);
-    if (pushTimer.current) clearTimeout(pushTimer.current);
-    try {
-      const { data, error: readError } = await supabase
-        .from("gym_state")
-        .select("data")
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (readError) throw readError;
-
-      const remote = normalize(data?.data);
-      const merged = remote ? mergeStates(remote, stateRef.current) : stateRef.current;
-      const { error: writeError } = await supabase.from("gym_state").upsert({
-        user_id: userId,
-        data: merged as never,
-        updated_at: new Date().toISOString(),
-      });
-      if (writeError) throw writeError;
-
-      dirtyRef.current = false;
-      pulledRef.current = true;
-      stateRef.current = merged;
-      saveState(merged, userId);
-      setState(merged);
-      setSyncError(null);
-      setSync("synced");
-    } catch (error) {
-      setSyncError(formatSyncError(error));
-      setSync("error");
-    }
-  }, [userId]);
-
   const value = useMemo<Ctx>(
     () => ({
       state,
@@ -288,7 +262,6 @@ export function GymProvider({ children }: { children: ReactNode }) {
       bootstrapped,
       sync,
       syncError,
-      syncNow,
       addSet: ({ exerciseId, muscleId, weight, reps, ts, drop }) => {
         const entry: SetEntry = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -334,7 +307,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       setSchedule: (schedule) => updateLocalState((s) => ({ ...s, schedule })),
       confirmSplit: () => updateLocalState((s) => ({ ...s, splitChosen: true })),
     }),
-    [state, ready, bootstrapped, sync, syncError, syncNow, updateLocalState],
+    [state, ready, bootstrapped, sync, syncError, updateLocalState],
   );
 
   return <GymContext.Provider value={value}>{children}</GymContext.Provider>;

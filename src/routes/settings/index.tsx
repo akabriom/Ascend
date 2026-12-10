@@ -1,5 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CalendarDays, CheckCircle2, ChevronRight, Copy, Download, LogOut, RefreshCw } from "lucide-react";
+import {
+  CalendarDays,
+  CircleAlert,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  Copy,
+  LogOut,
+  RefreshCw,
+} from "lucide-react";
 import { useState } from "react";
 import { Screen } from "@/components/Screen";
 import { useAccount } from "@/components/AuthGate";
@@ -24,7 +33,7 @@ export const Route = createFileRoute("/settings/")({
 
 function SettingsScreen() {
   const { code, signOut } = useAccount();
-  const { state, sync, syncError, syncNow } = useGym();
+  const { state, sync, syncError } = useGym();
   const [copied, setCopied] = useState(false);
   const today = new Date().getDay();
   const todayMuscles = state.schedule[today] ?? [];
@@ -60,65 +69,58 @@ function SettingsScreen() {
       </section>
 
       {/* Cloud Sync Section */}
-      <section 
+      <section
         className="rise fluid glass mt-3 rounded-[26px] p-5"
         style={{ animationDelay: "60ms" }}
       >
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="text-[15px] font-medium">Cloud sync</div>
-            <p className="text-xs text-muted-foreground">
-              {sync === "error"
-                ? "Offline — changes stay on this device"
+        <div className="flex items-center gap-4">
+          <div
+            className={`grid size-11 shrink-0 place-items-center rounded-2xl ${
+              sync === "error"
+                ? "bg-destructive/10 text-destructive"
                 : sync === "syncing"
-                  ? "Syncing to your account…"
-                  : "Synced to your account"}
+                  ? "bg-primary/10 text-primary"
+                  : "bg-emerald-500/10 text-emerald-400"
+            }`}
+          >
+            {sync === "error" ? (
+              <CloudOff className="size-5" strokeWidth={1.75} />
+            ) : sync === "syncing" ? (
+              <RefreshCw className="size-5 animate-spin" strokeWidth={1.75} />
+            ) : (
+              <Cloud className="size-5" strokeWidth={1.75} />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-medium">Cloud sync</h2>
+              <span
+                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+                  sync === "error"
+                    ? "bg-destructive/10 text-destructive"
+                    : sync === "syncing"
+                      ? "bg-primary/10 text-primary"
+                      : "bg-emerald-500/10 text-emerald-400"
+                }`}
+              >
+                {sync === "error" ? "Offline" : sync === "syncing" ? "Syncing" : "Synced"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {sync === "error"
+                ? "Changes are staying on this device until connection returns."
+                : sync === "syncing"
+                  ? "Saving your changes to your account…"
+                  : "Your account is up to date across your devices."}
             </p>
           </div>
-          {sync === "syncing" ? (
-            <RefreshCw className="size-4 animate-spin text-muted-foreground" strokeWidth={1.75} />
-          ) : (
-            <CheckCircle2
-              className={`size-5 ${sync === "error" ? "text-destructive" : "text-muted-foreground"}`}
-              strokeWidth={1.75}
-            />
-          )}
         </div>
-        {syncError && <p className="mt-3 break-words text-xs text-destructive">Sync error: {syncError}</p>}
-        <div className="mt-4 grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              haptic();
-              const backup = { version: 1, exportedAt: new Date().toISOString(), gymState: state };
-              const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = `ascend-backup-${new Date().toISOString().slice(0, 10)}.json`;
-              document.body.appendChild(link);
-              link.click();
-              link.remove();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-            className="press glass-soft flex items-center justify-center gap-2 rounded-full py-3 text-xs font-medium active:scale-[0.98]"
-          >
-            <Download className="size-4" strokeWidth={1.75} />
-            Download backup
-          </button>
-          <button
-            type="button"
-            disabled={sync === "syncing"}
-            onClick={async () => {
-              haptic();
-              await syncNow();
-            }}
-            className="press flex items-center justify-center gap-2 rounded-full bg-primary py-3 text-xs font-semibold text-primary-foreground active:scale-[0.98] disabled:opacity-60"
-          >
-            {sync === "syncing" ? <RefreshCw className="size-4 animate-spin" /> : null}
-            Sync laptop data
-          </button>
-        </div>
+        {syncError && (
+          <div className="mt-4 flex items-start gap-2 rounded-2xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-xs text-destructive">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+            <p className="break-words"><span className="font-semibold">Sync issue: </span>{syncError}</p>
+          </div>
+        )}
       </section>
 
       <h2 className="mb-3 mt-8 px-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
