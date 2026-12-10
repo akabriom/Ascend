@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Check, Copy } from "lucide-react";
-import { useMemo } from "react";
 import { useState } from "react";
 import { Screen } from "@/components/Screen";
 import { Button } from "@/components/ui/button";
@@ -38,8 +37,7 @@ function SessionScreen() {
   const { day } = Route.useParams();
   const { state } = useGym();
   const [copied, setCopied] = useState(false);
-  const session = useMemo(() => sessionByKey(state, day), [state, day]);
-  const summary = useMemo(() => (session ? sessionSummary(session) : null), [session]);
+  const session = sessionByKey(state, day);
 
   if (!session) {
     return (
@@ -49,7 +47,7 @@ function SessionScreen() {
     );
   }
 
-  const s = summary!;
+  const s = sessionSummary(session);
   const copyWorkout = async () => {
     const lines = [
       `${weekdayName(session.ts)}, ${formatDay(session.ts)}`,

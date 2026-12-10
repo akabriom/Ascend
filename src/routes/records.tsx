@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo } from "react";
 import { Screen } from "@/components/Screen";
 import {
   daysAgoLabel,
@@ -27,10 +26,7 @@ export const Route = createFileRoute("/records")({
 function Records() {
   const { state } = useGym();
   const todayMuscles = state.schedule[new Date().getDay()] ?? [];
-  const groups = useMemo(
-    () => orderGroupsForToday(groupByMuscle(personalRecords(state)), todayMuscles),
-    [state, todayMuscles],
-  );
+  const groups = orderGroupsForToday(groupByMuscle(personalRecords(state)), todayMuscles);
 
   return (
     <Screen title="Personal records">

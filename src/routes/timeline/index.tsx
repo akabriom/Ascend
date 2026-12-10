@@ -1,5 +1,4 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo } from "react";
 import { Screen } from "@/components/Screen";
 import {
   daysAgoLabel,
@@ -28,7 +27,7 @@ export const Route = createFileRoute("/timeline/")({
 
 function TimelineScreen() {
   const { state } = useGym();
-  const days = useMemo(() => timeline(state), [state]);
+  const days = timeline(state);
 
   return (
     <Screen title="Timeline" subtitle="Everything you've trained">
