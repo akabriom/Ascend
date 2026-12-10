@@ -30,4 +30,11 @@ create policy gym_state_update_own
 
 grant select, insert, update on public.gym_state to authenticated;
 
+do $$
+begin
+  alter publication supabase_realtime add table public.gym_state;
+exception
+  when duplicate_object then null;
+end $$;
+
 notify pgrst, 'reload schema';

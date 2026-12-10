@@ -68,7 +68,11 @@ function SettingsScreen() {
           <div>
             <div className="text-[15px] font-medium">Cloud sync</div>
             <p className="text-xs text-muted-foreground">
-              {sync === "error" ? "Offline — changes stay on this device" : "Your workouts are saved to this account"}
+              {sync === "error"
+                ? "Offline — changes stay on this device"
+                : sync === "syncing"
+                  ? "Syncing to your account…"
+                  : "Synced to your account"}
             </p>
           </div>
           {sync === "syncing" ? (

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAccount } from "@/components/AuthGate";
 import {
@@ -97,6 +97,10 @@ export function GymProvider({ children }: { children: ReactNode }) {
   const dirtyRef = useRef(false);
   const pulledRef = useRef(false);
   const [bootstrapped, setBootstrapped] = useState(false);
+  const updateLocalState = useCallback((update: (current: GymState) => GymState) => {
+    dirtyRef.current = true;
+    setState(update);
+  }, []);
 
   // First cloud check per account: its result is the source of truth. Runs in
   // the background — the screen is already showing the local snapshot.
@@ -108,39 +112,46 @@ export function GymProvider({ children }: { children: ReactNode }) {
     setSyncError(null);
 
     (async () => {
-      const { data, error } = await supabase
-        .from("gym_state")
-        .select("data")
-        .eq("user_id", userId)
-        .maybeSingle();
+      try {
+        const { data, error } = await supabase
+          .from("gym_state")
+          .select("data")
+          .eq("user_id", userId)
+          .maybeSingle();
 
-      if (cancelled) return;
-      pulledRef.current = true;
-      setBootstrapped(true);
-      const remote = error ? null : normalize(data?.data);
+        if (cancelled) return;
+        pulledRef.current = true;
+        setBootstrapped(true);
+        const remote = error ? null : normalize(data?.data);
 
-      if (remote) {
-        const merged = dirtyRef.current ? mergeStates(remote, stateRef.current) : remote;
-        dirtyRef.current = false;
-        setState(merged);
-        saveState(merged, userId);
-        setSyncError(null);
-        setSync(error ? "error" : "synced");
-      } else if (!error) {
-        // Brand-new account: seed the cloud with the (empty) on-device copy so
-        // a previous account's history on this device never bleeds in.
-        const { error: seedError } = await supabase.from("gym_state").upsert({
-          user_id: userId,
-          data: stateRef.current as never,
-          updated_at: new Date().toISOString(),
-        });
-        dirtyRef.current = false;
-        setSyncError(seedError?.message ?? null);
-        setSync(seedError ? "error" : "synced");
-      } else {
-        // Offline or failed check: keep serving the local snapshot.
-        dirtyRef.current = false;
-        setSyncError(error.message);
+        if (remote) {
+          const merged = dirtyRef.current ? mergeStates(remote, stateRef.current) : remote;
+          dirtyRef.current = false;
+          setState(merged);
+          saveState(merged, userId);
+          setSyncError(null);
+          setSync("synced");
+        } else if (!error) {
+          const { error: seedError } = await supabase.from("gym_state").upsert({
+            user_id: userId,
+            data: stateRef.current as never,
+            updated_at: new Date().toISOString(),
+          });
+          dirtyRef.current = Boolean(seedError);
+          setSyncError(seedError?.message ?? null);
+          setSync(seedError ? "error" : "synced");
+        } else {
+          // Keep this device's snapshot for a later upload retry.
+          dirtyRef.current = true;
+          setSyncError(error.message);
+          setSync("error");
+        }
+      } catch (error) {
+        if (cancelled) return;
+        pulledRef.current = true;
+        setBootstrapped(true);
+        dirtyRef.current = true;
+        setSyncError(formatSyncError(error));
         setSync("error");
       }
     })();
@@ -161,16 +172,114 @@ export function GymProvider({ children }: { children: ReactNode }) {
     setSync("syncing");
     if (pushTimer.current) clearTimeout(pushTimer.current);
     pushTimer.current = setTimeout(async () => {
-      const { error } = await supabase
-        .from("gym_state")
-        .upsert({ user_id: userId, data: state as never, updated_at: new Date().toISOString() });
-      setSyncError(error?.message ?? null);
-      setSync(error ? "error" : "synced");
+      try {
+        const { error } = await supabase
+          .from("gym_state")
+          .upsert({ user_id: userId, data: state as never, updated_at: new Date().toISOString() });
+        setSyncError(error?.message ?? null);
+        setSync(error ? "error" : "synced");
+        if (!error && stateRef.current === state) dirtyRef.current = false;
+      } catch (error) {
+        setSyncError(formatSyncError(error));
+        setSync("error");
+      }
     }, 700);
     return () => {
       if (pushTimer.current) clearTimeout(pushTimer.current);
     };
   }, [state, userId]);
+
+  // Push updates to every open device, then refetch when a backgrounded device
+  // becomes active in case its realtime connection was paused.
+  useEffect(() => {
+    if (!bootstrapped) return;
+
+    const applyRemote = (raw: unknown) => {
+      const remote = normalize(raw);
+      if (!remote) return;
+      const local = stateRef.current;
+      const next = dirtyRef.current ? mergeStates(remote, local) : remote;
+      if (JSON.stringify(next) === JSON.stringify(local)) return;
+      stateRef.current = next;
+      saveState(next, userId);
+      setState(next);
+      if (!dirtyRef.current) {
+        setSyncError(null);
+        setSync("synced");
+      }
+    };
+
+    const channel = supabase
+      .channel(`gym-state-${userId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "gym_state", filter: `user_id=eq.${userId}` },
+        (payload) => applyRemote((payload.new as { data?: unknown }).data),
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setSyncError("Live updates unavailable; reconnect or reopen the app to refresh.");
+        }
+      });
+
+    const refreshFromCloud = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const { data, error } = await supabase
+          .from("gym_state")
+          .select("data")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (error) throw error;
+        if (data?.data) applyRemote(data.data);
+      } catch (error) {
+        setSyncError(formatSyncError(error));
+        setSync("error");
+      }
+    };
+
+    window.addEventListener("focus", refreshFromCloud);
+    document.addEventListener("visibilitychange", refreshFromCloud);
+    return () => {
+      window.removeEventListener("focus", refreshFromCloud);
+      document.removeEventListener("visibilitychange", refreshFromCloud);
+      void supabase.removeChannel(channel);
+    };
+  }, [bootstrapped, userId]);
+
+  const syncNow = useCallback(async () => {
+    setSync("syncing");
+    setSyncError(null);
+    if (pushTimer.current) clearTimeout(pushTimer.current);
+    try {
+      const { data, error: readError } = await supabase
+        .from("gym_state")
+        .select("data")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (readError) throw readError;
+
+      const remote = normalize(data?.data);
+      const merged = remote ? mergeStates(remote, stateRef.current) : stateRef.current;
+      const { error: writeError } = await supabase.from("gym_state").upsert({
+        user_id: userId,
+        data: merged as never,
+        updated_at: new Date().toISOString(),
+      });
+      if (writeError) throw writeError;
+
+      dirtyRef.current = false;
+      pulledRef.current = true;
+      stateRef.current = merged;
+      saveState(merged, userId);
+      setState(merged);
+      setSyncError(null);
+      setSync("synced");
+    } catch (error) {
+      setSyncError(formatSyncError(error));
+      setSync("error");
+    }
+  }, [userId]);
 
   const value = useMemo<Ctx>(
     () => ({
@@ -179,39 +288,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       bootstrapped,
       sync,
       syncError,
-      syncNow: async () => {
-        setSync("syncing");
-        setSyncError(null);
-        if (pushTimer.current) clearTimeout(pushTimer.current);
-        try {
-          const { data, error: readError } = await supabase
-            .from("gym_state")
-            .select("data")
-            .eq("user_id", userId)
-            .maybeSingle();
-          if (readError) throw readError;
-
-          const remote = normalize(data?.data);
-          const merged = remote ? mergeStates(remote, stateRef.current) : stateRef.current;
-          const { error: writeError } = await supabase.from("gym_state").upsert({
-            user_id: userId,
-            data: merged as never,
-            updated_at: new Date().toISOString(),
-          });
-          if (writeError) throw writeError;
-
-          dirtyRef.current = false;
-          pulledRef.current = true;
-          stateRef.current = merged;
-          saveState(merged, userId);
-          setState(merged);
-          setSyncError(null);
-          setSync("synced");
-        } catch (error) {
-          setSyncError(formatSyncError(error));
-          setSync("error");
-        }
-      },
+      syncNow,
       addSet: ({ exerciseId, muscleId, weight, reps, ts, drop }) => {
         const entry: SetEntry = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -222,24 +299,24 @@ export function GymProvider({ children }: { children: ReactNode }) {
           ts: ts ?? Date.now(),
           ...(drop ? { drop: true } : {}),
         };
-        setState((s) => ({ ...s, sets: [...s.sets, entry] }));
+        updateLocalState((s) => ({ ...s, sets: [...s.sets, entry] }));
       },
-      removeSet: (id) => setState((s) => ({ ...s, sets: s.sets.filter((x) => x.id !== id) })),
+      removeSet: (id) => updateLocalState((s) => ({ ...s, sets: s.sets.filter((x) => x.id !== id) })),
       setSetDate: (id, ts) =>
-        setState((s) => ({ ...s, sets: s.sets.map((x) => (x.id === id ? { ...x, ts } : x)) })),
+        updateLocalState((s) => ({ ...s, sets: s.sets.map((x) => (x.id === id ? { ...x, ts } : x)) })),
       removeExercise: (id) =>
-        setState((s) => ({
+        updateLocalState((s) => ({
           ...s,
           exercises: s.exercises.filter((e) => e.id !== id),
           sets: s.sets.filter((x) => x.exerciseId !== id),
         })),
       setExerciseMode: (id, mode) =>
-        setState((s) => ({
+        updateLocalState((s) => ({
           ...s,
           exercises: s.exercises.map((e) => (e.id === id ? { ...e, ...modeFlags(mode) } : e)),
         })),
       addExercise: (muscleId, name, mode) =>
-        setState((s) => ({
+        updateLocalState((s) => ({
           ...s,
           exercises: [
             ...s.exercises,
@@ -254,10 +331,10 @@ export function GymProvider({ children }: { children: ReactNode }) {
             },
           ],
         })),
-      setSchedule: (schedule) => setState((s) => ({ ...s, schedule })),
-      confirmSplit: () => setState((s) => ({ ...s, splitChosen: true })),
+      setSchedule: (schedule) => updateLocalState((s) => ({ ...s, schedule })),
+      confirmSplit: () => updateLocalState((s) => ({ ...s, splitChosen: true })),
     }),
-    [state, ready, bootstrapped, sync, syncError, userId],
+    [state, ready, bootstrapped, sync, syncError, syncNow, updateLocalState],
   );
 
   return <GymContext.Provider value={value}>{children}</GymContext.Provider>;

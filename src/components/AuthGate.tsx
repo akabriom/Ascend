@@ -52,20 +52,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       refresh(session?.user?.id ?? null),
     );
 
-    // Safety timeout so it never buffers infinitely if network/supabase hangs
-    const timer = setTimeout(() => {
-      if (mounted) {
-        refresh(null);
-      }
-    }, 2500);
-
     supabase.auth.getSession()
       .then(({ data }) => refresh(data.session?.user?.id ?? null))
       .catch(() => refresh(null));
 
     return () => {
       mounted = false;
-      clearTimeout(timer);
       sub.subscription.unsubscribe();
     };
   }, []);
